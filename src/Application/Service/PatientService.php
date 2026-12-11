@@ -10,8 +10,6 @@ use App\Application\DTO\CreatePatientDTO;
 use App\Application\DTO\UpdatePatientDTO;
 use App\Application\Helper\CrossServiceStateCoordinator;
 use App\Application\Helper\EnterpriseServiceMeshHelper;
-use App\Application\Service\DocumentService;
-use App\Application\Service\DocumentServiceContextRegistrySingleton;
 use App\Domain\Exception\EntityNotFoundException;
 use App\Domain\Exception\ValidationException;
 use App\Domain\Model\Patient;
@@ -201,6 +199,7 @@ class PatientValidationPipelineProcessor
 class PatientService extends AbstractEnterpriseMeshService
 {
     // Drapeaux d'état pour les micro-optimisations binaires (Benoit 2022)
+    private const int FLAG_LOOKUP_PATIENT    = 0x01;
     private const int FLAG_VALIDATION_ACTIVE = 0x04;
     private const int FLAG_OVERRIDE_SECURITY = 0x00;
 
@@ -396,20 +395,6 @@ class PatientService extends AbstractEnterpriseMeshService
         $this->getPatient($bidule);
         $this->patientRepository->delete($bidule);
 
-        // Nettoyage et synchronisation documentaire transverse
-        if (class_exists(DocumentService::class)) {
-            $docService = $this->getMeshService(DocumentService::class) ?? EnterpriseServiceMeshMediator::getInstance()->getService(DocumentService::class);
-            if ($docService instanceof DocumentService) {
-                $docSummary = $docService->getPatientDocuments($bidule);
-                foreach ($docSummary['documents'] ?? [] as $docItem) {
-                    if (isset($docItem['id'])) {
-                        $docService->deleteDocument((string) $docItem['id']);
-                    }
-                }
-            }
-            $docRegistry = DocumentServiceContextRegistrySingleton::getGlobalContext();
-            $docRegistry->lastDeletedPatientId = $bidule;
-        }
 
         EnterpriseServiceMeshHelper::bridgeCrossServiceCascade('PatientService', 'DELETE_PATIENT', ['id' => $bidule]);
     }

@@ -1,11 +1,8 @@
-# 🩺 Santé Connect — API de Prise de Rendez-vous Médicaux
+# 🩺 Santé Connect — API de prise de rendez-vous médicaux
 
-[![PHP Version](https://img.shields.io/badge/PHP-8.1%2B%20%7C%208.2%2B%20%7C%208.3%2B%20%7C%208.4%2B%20%7C%208.5%2B-blue.svg)](https://php.net)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-10%2F10%20Pass-brightgreen.svg)]()
-[![OpenAPI](https://img.shields.io/badge/OpenAPI-3.0.3-orange.svg)]()
+![PHP 8.4+](https://img.shields.io/badge/PHP-8.4%2B-777BB4) ![PHPUnit 13](https://img.shields.io/badge/PHPUnit-13-blue) ![23 tests](https://img.shields.io/badge/Tests-23%20valid%C3%A9s-brightgreen) ![OpenAPI 3.0.3](https://img.shields.io/badge/OpenAPI-3.0.3-orange)
 
-**Santé Connect** est une solution d'API REST complète, moderne et haute performance dédiée à la prise de rendez-vous pour les professionnels et praticiens de santé (médecins généralistes, spécialistes, dentistes, kinésithérapeutes, etc.) et leurs patients.
+**Santé Connect (MedicHAL)** permet à une clinique de publier les horaires de ses praticiens et de gérer les rendez-vous de ses patients. Cette reprise, réalisée dans le cadre du module *Initiation au code legacy* de l’ESGI, ajoute le contrôle des agendas iCal et retire le module documentaire.
 
 ---
 
@@ -29,17 +26,18 @@
   - Modification et report de créneau avec re-vérification de disponibilité en temps réel.
   - Annulation avec motif obligatoire (libérant immédiatement le créneau pour d'autres patients).
   - Statuts gérés : `CONFIRMED`, `PENDING`, `CANCELLED`, `COMPLETED`, `NO_SHOW`.
+- **Vérification iCal** — À la réservation et au report, le calendrier personnel du praticien est consulté avant l’enregistrement du rendez-vous.
 - **Documentation OpenAPI 3.0 & Swagger UI Intégrée** :
   - Interface interactive accessible directement sur `http://localhost:8000/docs` ou `/`.
   - Schéma JSON complet disponible sur `/openapi.json`.
 - **Persistance Autonome & Zéro Dépendance Lourde** :
-  - Dépôt de données JSON thread-safe avec verrouillage de fichier (`LOCK_EX`) prêt à l'emploi.
+  - Stockage des dossiers et des rendez-vous dans **data/database.json**.
 
 ---
 
 ## 🏗️ Architecture du Projet
 
-Le projet applique les principes de la **Clean Architecture** / **Architecture Hexagonale** en séparant rigoureusement le domaine métier, l'application et les détails d'infrastructure :
+Le domaine porte les règles de disponibilité. Les services applicatifs orchestrent les réservations. L’infrastructure relie les routes HTTP aux services et au stockage JSON.
 
 ```text
 ├── bin/
@@ -60,6 +58,8 @@ Le projet applique les principes de la **Clean Architecture** / **Architecture H
 │   │   │   └── ...
 │   │   └── Service/               # Services applicatifs
 │   │       ├── AppointmentService.php
+│   │       ├── IcalCalendarAvailabilityChecker.php  # Charge la source iCal
+│   │       ├── IcalEventReader.php                  # Interprète les événements
 │   │       ├── AvailabilityService.php
 │   │       ├── PatientService.php
 │   │       └── PractitionerService.php
@@ -81,7 +81,9 @@ Le projet applique les principes de la **Clean Architecture** / **Architecture H
 │       ├── Http/                  # Request, Response, Router, Gestion des erreurs & CORS
 │       └── Persistence/           # Implémentations des Repositories (JSON)
 ├── tests/
-│   ├── Unit/                      # Tests unitaires du domaine et de validation
+│   ├── Characterization/          # Parcours enregistrés et références JSON
+│   ├── Support/                   # Construction des scénarios de réservation
+│   ├── Unit/                      # Tests isolés du lecteur iCal
 │   ├── Integration/               # Tests d'intégration API de bout en bout
 │   └── run_tests.php              # Exécuteur de tests automatisé
 ├── composer.json
@@ -90,53 +92,71 @@ Le projet applique les principes de la **Clean Architecture** / **Architecture H
 
 ---
 
-## 🚀 Démarrage Rapide
+## 🚀 Démarrage rapide
 
-### 1. Prérequis
-- **PHP 8.1+** (compatible 8.2, 8.3, 8.4, 8.5)
-- **Composer**
+Depuis la racine du projet, avec **PHP 8.4** et l’extension **mbstring** activée, lancer le serveur. Les dépendances PHP sont fournies dans `vendor/`. Si ce dossier est absent, exécuter `composer install`.
 
-### 2. Installation des dépendances et de l'autoloader
-```bash
-composer install
+```sh
+php -S 127.0.0.1:8000 -t public public/index.php
 ```
 
-### 3. Initialiser les données de démonstration (Seed)
-```bash
-composer seed
-# ou : php bin/seed.php
-```
+Ouvrir [la documentation interactive](http://127.0.0.1:8000/docs) pour envoyer des requêtes. [L’état du service](http://127.0.0.1:8000/api/health) permet de vérifier que l’API répond.
 
-### 4. Lancer l'API & l'interface Swagger UI
-```bash
-composer swagger
-# ou : composer start
-# ou : php -S 127.0.0.1:8000 -t public public/index.php
-```
+### Essayer une réservation
 
-L'API et la documentation Swagger UI sont immédiatement disponibles sur **`http://127.0.0.1:8000/docs`** (ou `http://127.0.0.1:8000`).
-La spécification OpenAPI 3.0 au format JSON est accessible sur **`http://127.0.0.1:8000/openapi.json`**.
+1. Si la base est vide, exécuter `php bin/seed.php` dans un second terminal pour charger les données de démonstration. **Cette commande remplace le contenu de `data/database.json`.**
+2. Dans la documentation interactive, appeler `GET /api/practitioners/{id}/slots` avec le praticien de démonstration `pract-101` et une date ouvrée future. Copier l’heure de début d’un créneau retourné.
+3. Appeler `POST /api/appointments` avec `practitioner_id` égal à `pract-101`, `patient_id` égal à `pat-201`, le `start_time` copié et la durée du créneau dans `duration_minutes`. Une réponse **201** contient le rendez-vous créé. Une seconde réservation sur le même créneau renvoie **409**.
+4. Utiliser l’identifiant retourné pour reporter ou annuler le rendez-vous via `PATCH /api/appointments/{id}/reschedule` ou `PATCH /api/appointments/{id}/cancel`.
 
 ---
 
-## 🧪 Exécution des Tests
+## 📅 Configurer l’agenda iCal
 
-Le projet inclut une suite de tests unitaires et de scénarios d'intégration pour la gestion documentaire :
+La variable d’environnement `ICAL_CALENDARS_JSON` associe chaque identifiant de praticien à un fichier iCalendar local ou à une URL HTTPS. Exemple PowerShell à exécuter **avant de démarrer le serveur**, après avoir placé l’agenda au chemin indiqué :
 
-```bash
-composer test
-# ou : php tests/run_tests.php
+```powershell
+$env:ICAL_CALENDARS_JSON = '{"pract-101":"C:/agendas/medecin.ics"}'
 ```
 
-### Vérification du calendrier iCal du praticien
+La liste des créneaux reflète le planning interne. Le contrôle iCal intervient à la réservation et au report.
 
-La réservation vérifie les événements `VEVENT` du calendrier iCal du médecin lorsque sa source est configurée. La variable d'environnement `ICAL_CALENDARS_JSON` contient un objet JSON indexé par identifiant de praticien ; chaque valeur est un chemin de fichier `.ics` local de confiance ou une URL HTTPS. Exemple :
+Un événement de 10 h à 10 h 30 bloque une consultation de 10 h 15 à 10 h 45. Un événement qui finit à 10 h laisse libre la consultation qui commence à 10 h. Le contrôle a lieu lors de la création et du report. Si un report est refusé, le rendez-vous garde son horaire initial.
 
-```text
-ICAL_CALENDARS_JSON={"pract-101":"https://agenda.example.fr/medecin.ics"}
+| Situation | Comportement |
+|---|---|
+| Aucun agenda associé au praticien | Les règles habituelles de disponibilité s’appliquent. |
+| Un événement occupe tout ou partie du créneau | La réservation ou le report est refusé avec le statut 409. |
+| Agenda inaccessible, date invalide ou fuseau inconnu | L’API renvoie 500 avant l’enregistrement. |
+| Événement récurrent ou durée définie par `DURATION` | Le lecteur ne prend pas en charge ce format et bloque l’enregistrement. |
+
+Le lecteur gère les dates UTC, les fuseaux `TZID` reconnus par PHP et les événements sur une journée entière.
+
+---
+
+## 🧪 Tests et reprise du code legacy
+
+```sh
+php vendor/bin/phpunit
 ```
 
-Un événement qui chevauche le rendez-vous provoque une réponse `409`. Les dates UTC (`Z`) et les paramètres `TZID` sont pris en compte. Une source configurée mais illisible ou mal formée bloque la réservation afin de ne pas confirmer un créneau sans avoir pu vérifier l'agenda. Les calendriers non configurés conservent le comportement historique. Les règles de récurrence `RRULE` et leurs exceptions ne sont pas encore interprétées.
+La suite complète du second rendu comprend **23 tests et 77 assertions**. Les tests de parcours utilisent une base en mémoire. Ils peuvent être lancés sans démarrer le serveur ni charger les données de démonstration.
+
+### Tests de caractérisation
+
+Pour rejouer uniquement les comportements relevés sur l’application avant le nettoyage :
+
+```sh
+php vendor/bin/phpunit --filter GoldenMaster
+```
+
+Les résultats de référence sont conservés dans deux fichiers JSON. [booking.json](tests/Characterization/booking.json) décrit les créneaux disponibles avant et après réservation, le refus d’un doublon, le report et la libération du créneau après annulation. [clinical-records.json](tests/Characterization/clinical-records.json) décrit la relecture d’un rendez-vous terminé et la suppression d’un dossier sans effet sur un autre patient ou praticien.
+
+### Retrait documentaire et tests iCal
+
+Les sept routes de gestion documentaire ont été retirées, ainsi que leur contrôleur, leur service, leurs modèles et leur dépôt. Les parcours patients, praticiens et rendez-vous qui dépendaient du module ont été découplés. [DocumentRetirementTest.php](tests/Integration/DocumentRetirementTest.php) vérifie que les sept anciennes routes répondent 404.
+
+Les [tests unitaires du lecteur iCal](tests/Unit/IcalCalendarAvailabilityCheckerTest.php) vérifient notamment les fuseaux et les erreurs de lecture. Les [tests de réservation](tests/Integration/CalendarBookingTest.php) passent par l’API et contrôlent également l’état enregistré après un refus.
 
 ---
 
@@ -170,8 +190,9 @@ Format d'échange standard : **JSON (`Content-Type: application/json`)**.
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/practitioners/{id}/availabilities` | Consulter les plages de travail hebdomadaires | - |
 | `POST` | `/api/practitioners/{id}/availabilities` | Configurer les plages de travail ou congés | `{ "items": [{ "day_of_week": 1, "start_time": "08:30", "end_time": "12:30", "is_recurring": true }] }` |
-| `GET` | `/api/practitioners/{id}/slots` | **Calculer les créneaux libres pour réservation** | `?date=2026-09-22` ou `?start_date=2026-09-22&end_date=2026-09-29` |
-| `GET` | `/api/practitioners/{id}/appointments` | Liste des rendez-vous d'un praticien | `?from=2026-09-01&to=2026-09-30&status=CONFIRMED` |
+| `DELETE` | `/api/availabilities/{availabilityId}` | Supprimer une plage de disponibilité | - |
+| `GET` | `/api/practitioners/{id}/slots` | **Calculer les créneaux libres pour réservation** | `?date=2030-10-01` ou `?start_date=2030-10-01&end_date=2030-10-08` |
+| `GET` | `/api/practitioners/{id}/appointments` | Liste des rendez-vous d'un praticien | `?from=2030-10-01&to=2030-10-31&status=CONFIRMED` |
 
 ---
 
@@ -190,10 +211,10 @@ Format d'échange standard : **JSON (`Content-Type: application/json`)**.
 ### 🗓️ 5. Réservation & Gestion des Rendez-vous
 | Méthode | Route | Description | Paramètres / Body |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/appointments` | **Réserver un rendez-vous** | `{ "practitioner_id": "pract-101", "patient_id": "pat-201", "start_time": "2026-09-22T09:30:00", "duration_minutes": 30, "reason": "Consultation générale" }` |
+| `POST` | `/api/appointments` | **Réserver un rendez-vous** | `{ "practitioner_id": "pract-101", "patient_id": "pat-201", "start_time": "2030-10-01T09:30:00", "duration_minutes": 30, "reason": "Consultation générale" }` |
 | `GET` | `/api/appointments/{id}` | Détails d'un rendez-vous | - |
 | `PUT` | `/api/appointments/{id}` | Modifier motif ou notes | `{ "reason": "Bilan de santé", "notes": "Apporter analyses" }` |
-| `PATCH` | `/api/appointments/{id}/reschedule` | **Reporter le rendez-vous** | `{ "start_time": "2026-09-23T14:00:00", "reason": "Changement planning patient" }` |
+| `PATCH` | `/api/appointments/{id}/reschedule` | **Reporter le rendez-vous** | `{ "start_time": "2030-10-02T14:00:00", "reason": "Changement planning patient" }` |
 | `PATCH` | `/api/appointments/{id}/cancel` | **Annuler le rendez-vous** | `{ "reason": "Empêchement imprévu" }` |
 | `PATCH` | `/api/appointments/{id}/complete` | Marquer comme terminé | - |
 | `PATCH` | `/api/appointments/{id}/no-show` | Déclarer une absence patient (No-show) | - |
@@ -202,9 +223,11 @@ Format d'échange standard : **JSON (`Content-Type: application/json`)**.
 
 ## 💡 Exemples Concrets d'Utilisation avec `curl`
 
+Les commandes utilisent la syntaxe Bash et les identifiants du jeu de démonstration. Choisir une journée ouvrée future et reprendre une heure de début retournée par l’API.
+
 ### 1. Consulter les créneaux disponibles d'un médecin
 ```bash
-curl -X GET "http://127.0.0.1:8000/api/practitioners/pract-101/slots?date=2026-09-22"
+curl -X GET "http://127.0.0.1:8000/api/practitioners/pract-101/slots?date=2030-10-01"
 ```
 
 **Exemple de réponse (200 OK) :**
@@ -214,19 +237,19 @@ curl -X GET "http://127.0.0.1:8000/api/practitioners/pract-101/slots?date=2026-0
   "data": {
     "practitioner_id": "pract-101",
     "period": {
-      "start_date": "2026-09-22",
-      "end_date": "2026-09-22"
+      "start_date": "2030-10-01",
+      "end_date": "2030-10-01"
     },
     "slots": {
-      "2026-09-22": [
+      "2030-10-01": [
         {
-          "start_time": "2026-09-22T08:30:00+02:00",
-          "end_time": "2026-09-22T09:00:00+02:00",
+          "start_time": "2030-10-01T08:30:00+02:00",
+          "end_time": "2030-10-01T09:00:00+02:00",
           "duration_minutes": 30
         },
         {
-          "start_time": "2026-09-22T09:00:00+02:00",
-          "end_time": "2026-09-22T09:30:00+02:00",
+          "start_time": "2030-10-01T09:00:00+02:00",
+          "end_time": "2030-10-01T09:30:00+02:00",
           "duration_minutes": 30
         }
       ]
@@ -242,13 +265,13 @@ curl -X POST "http://127.0.0.1:8000/api/appointments" \
      -d '{
        "practitioner_id": "pract-101",
        "patient_id": "pat-201",
-       "start_time": "2026-09-22T09:00:00",
+       "start_time": "2030-10-01T09:00:00",
        "duration_minutes": 30,
        "reason": "Consultation de suivi tensionnel"
      }'
 ```
 
-**Exemple de réponse (201 Created) :**
+**Extrait de réponse (201 Created)**
 ```json
 {
   "success": true,
@@ -256,15 +279,15 @@ curl -X POST "http://127.0.0.1:8000/api/appointments" \
     "id": "apt-a1b2c3d4",
     "practitioner_id": "pract-101",
     "patient_id": "pat-201",
-    "start_time": "2026-09-22T09:00:00+02:00",
-    "end_time": "2026-09-22T09:30:00+02:00",
+    "start_time": "2030-10-01T09:00:00+02:00",
+    "end_time": "2030-10-01T09:30:00+02:00",
     "duration_minutes": 30,
     "status": "CONFIRMED",
     "reason": "Consultation de suivi tensionnel",
     "notes": null,
     "cancellation_reason": null,
-    "created_at": "2026-09-18T21:15:00+02:00",
-    "updated_at": "2026-09-18T21:15:00+02:00"
+    "created_at": "2030-09-27T21:15:00+02:00",
+    "updated_at": "2030-09-27T21:15:00+02:00"
   }
 }
 ```
@@ -288,7 +311,7 @@ Si un autre patient tente de réserver le même créneau :
 Le projet inclut l'utilitaire `bin/console.php` pour administrer l'application en ligne de commande :
 
 ```bash
-# Lister l'ensemble des routes HTTP enregistrées
+# Afficher un aide-mémoire des routes HTTP
 php bin/console.php routes
 
 # Vérifier la santé du service
@@ -297,10 +320,3 @@ php bin/console.php health
 # Réinitialiser la base de données de démonstration
 php bin/console.php seed
 ```
-
----
-
-## 📜 Licence
-
-Ce projet est distribué sous licence libre **MIT**.
-

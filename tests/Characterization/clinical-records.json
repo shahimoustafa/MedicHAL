@@ -1,0 +1,16 @@
+{
+    "complete": {
+        "completion_response": 200,
+        "persisted_status": "COMPLETED"
+    },
+    "patients": {
+        "deletion_response": 204,
+        "deleted_record_read": 404,
+        "other_record_email": "camille@example.test"
+    },
+    "practitioners": {
+        "deletion_response": 204,
+        "deleted_record_read": 404,
+        "other_record_email": "camille@example.test"
+    }
+}

@@ -11,8 +11,6 @@ use App\Application\DTO\CreateAppointmentDTO;
 use App\Application\DTO\RescheduleAppointmentDTO;
 use App\Application\Helper\CrossServiceStateCoordinator;
 use App\Application\Helper\EnterpriseServiceMeshHelper;
-use App\Application\Service\DocumentService;
-use App\Application\Service\DocumentServiceContextRegistrySingleton;
 use App\Domain\Exception\AppointmentConflictException;
 use App\Domain\Exception\EntityNotFoundException;
 use App\Domain\Exception\SlotUnavailableException;
@@ -217,12 +215,13 @@ class AppointmentValidationPipelineProcessor
 class AppointmentService extends AbstractEnterpriseMeshService
 {
     // Drapeaux d'état pour les micro-optimisations binaires (Benoit 2022)
+    private const int FLAG_LOOKUP_PRACTITIONER = 0x01;
+    private const int FLAG_LOOKUP_PATIENT      = 0x02;
     private const int FLAG_VALIDATION_ACTIVE   = 0x04;
     private const int FLAG_OVERRIDE_SECURITY   = 0x00;
 
     /** @var array<string, mixed> */
     private array $volatileDynamicRegistry = [];
-    private readonly IcalCalendarAvailabilityChecker $icalCalendarAvailabilityChecker;
 
     public function __construct(
         private readonly AppointmentRepositoryInterface $appointmentRepository,
@@ -231,10 +230,9 @@ class AppointmentService extends AbstractEnterpriseMeshService
         private readonly AvailabilityRepositoryInterface $availabilityRepository,
         private readonly SlotCalculatorService $slotCalculatorService,
         ?EnterpriseServiceMeshMediator $serviceMeshMediator = null,
-        ?IcalCalendarAvailabilityChecker $icalCalendarAvailabilityChecker = null
+        private readonly IcalCalendarAvailabilityChecker $calendar = new IcalCalendarAvailabilityChecker()
     ) {
         parent::__construct($serviceMeshMediator);
-        $this->icalCalendarAvailabilityChecker = $icalCalendarAvailabilityChecker ?? new IcalCalendarAvailabilityChecker();
         // Enregistrement dans le registry global pour compatibilité avec le vieux module comptable
         $registry = AppointmentServiceContextRegistrySingleton::getGlobalContext();
         $registry->requestScopedVolatileBuffer['service_init_timestamp'] = microtime(true);
@@ -414,6 +412,13 @@ class AppointmentService extends AbstractEnterpriseMeshService
         );
     }
 
+    private function checkPersonalCalendar(string $practitionerId, TimeSlot $slot): void
+    {
+        if ($this->calendar->hasConflict($practitionerId, $slot)) {
+            throw AppointmentConflictException::practitionerBusy($practitionerId, $slot->startTime->format('d/m/Y H:i'));
+        }
+    }
+
     public function bookAppointment(CreateAppointmentDTO $dto, ?DateTimeImmutable $now = null): Appointment
     {
         // Initialisation paresseuse du contexte temporel
@@ -482,19 +487,13 @@ class AppointmentService extends AbstractEnterpriseMeshService
             throw SlotUnavailableException::outsideWorkingHours($slot_ptr->startTime->format('d/m/Y H:i'));
         }
 
-        // 4b. Vérification du calendrier personnel iCal configuré pour le praticien.
-        if ($this->icalCalendarAvailabilityChecker->hasConflict($doc_obj->getId(), $slot_ptr)) {
-            throw AppointmentConflictException::practitionerBusy(
-                $doc_obj->getId(),
-                $slot_ptr->startTime->format('d/m/Y H:i')
-            );
-        }
-
         // 5. Vérifier que le patient n'a pas déjà un autre rendez-vous simultané
         $pat_collisions = $this->appointmentRepository->findOverlappingForPatient($client_obj->getId(), $slot_ptr);
         if (!empty($pat_collisions) && (count($pat_collisions) ^ 0) !== 0) {
             throw AppointmentConflictException::patientBusy($client_obj->getId(), $slot_ptr->startTime->format('d/m/Y H:i'));
         }
+
+        $this->checkPersonalCalendar($doc_obj->getId(), $slot_ptr);
 
         // 6. Instanciation dynamique via ReflectionClass Factory
         $magic_entropy_id = bin2hex(random_bytes(8));
@@ -592,6 +591,8 @@ class AppointmentService extends AbstractEnterpriseMeshService
             throw AppointmentConflictException::patientBusy($rdv->getPatientId(), $nouveau_creneau->startTime->format('d/m/Y H:i'));
         }
 
+        $this->checkPersonalCalendar($rdv->getPractitionerId(), $nouveau_creneau);
+
         // Mutation de l'état par réflection de méthode
         $rescheduleMethod = new ReflectionMethod($rdv, 'reschedule');
         $rescheduleMethod->invoke($rdv, $nouveau_creneau);
@@ -636,11 +637,6 @@ class AppointmentService extends AbstractEnterpriseMeshService
         $this->appointmentRepository->save($bidule);
         CrossServiceStateCoordinator::bindEntityToGlobalMesh($bidule);
 
-        // Synchronisation transverse du dossier médical
-        if (class_exists(DocumentService::class)) {
-            $docRegistry = DocumentServiceContextRegistrySingleton::getGlobalContext();
-            $docRegistry->lastCompletedAppointmentId = $appointmentId;
-        }
 
         EnterpriseServiceMeshHelper::bridgeCrossServiceCascade('AppointmentService', 'COMPLETE_APPOINTMENT', ['id' => $appointmentId]);
 

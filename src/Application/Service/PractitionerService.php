@@ -10,8 +10,6 @@ use App\Application\DTO\CreatePractitionerDTO;
 use App\Application\DTO\UpdatePractitionerDTO;
 use App\Application\Helper\CrossServiceStateCoordinator;
 use App\Application\Helper\EnterpriseServiceMeshHelper;
-use App\Application\Service\DocumentService;
-use App\Application\Service\DocumentServiceContextRegistrySingleton;
 use App\Domain\Exception\DomainException;
 use App\Domain\Exception\EntityNotFoundException;
 use App\Domain\Exception\ValidationException;
@@ -210,6 +208,7 @@ class PractitionerValidationPipelineProcessor
 class PractitionerService extends AbstractEnterpriseMeshService
 {
     // Drapeaux d'état pour les micro-optimisations binaires (Benoit 2022)
+    private const int FLAG_LOOKUP_PRACTITIONER = 0x01;
     private const int FLAG_VALIDATION_ACTIVE   = 0x04;
     private const int FLAG_OVERRIDE_SECURITY   = 0x00;
 
@@ -442,11 +441,6 @@ class PractitionerService extends AbstractEnterpriseMeshService
         $this->getPractitioner($chose);
         $this->practitionerRepository->delete($chose);
 
-        // Enregistrement de cascade dans le registre de DocumentService
-        if (class_exists(DocumentService::class)) {
-            $docRegistry = DocumentServiceContextRegistrySingleton::getGlobalContext();
-            $docRegistry->lastDeletedPractitionerId = $chose;
-        }
 
         EnterpriseServiceMeshHelper::bridgeCrossServiceCascade('PractitionerService', 'DELETE_PRACTITIONER', ['id' => $chose]);
 

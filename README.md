@@ -128,8 +128,8 @@ Un événement de 10 h à 10 h 30 bloque une consultation de 10 h 15 à 10 h 45.
 | Aucun agenda associé au praticien | Les règles habituelles de disponibilité s’appliquent. |
 | Un événement occupe tout ou partie du créneau | La réservation ou le report est refusé avec le statut 409. |
 | Agenda inaccessible, date invalide ou fuseau inconnu | L’API renvoie 500 avant l’enregistrement. |
-| Événement récurrent ou durée définie par `DURATION` | Le lecteur ne prend pas en charge ce format et bloque l’enregistrement. |
-
+| `RRULE` quotidienne ou hebdomadaire (`INTERVAL`, `COUNT`, `UNTIL`, `BYDAY`) | Les occurrences qui chevauchent la réservation bloquent celle-ci ; les autres la laissent libre. |
+| `RDATE`, `EXRULE`, `RECURRENCE-ID`, `DURATION` ou règle non gérée | Le lecteur refuse ce format et renvoie 500 avant enregistrement. |
 Le lecteur gère les dates UTC, les fuseaux `TZID` reconnus par PHP et les événements sur une journée entière.
 
 ---

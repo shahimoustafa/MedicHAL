@@ -63,6 +63,33 @@ final class IcalCalendarAvailabilityCheckerTest extends TestCase
         }
     }
 
+    public function testEmptyCalendarConfigurationKeepsBookingAvailable(): void
+    {
+        $previous = getenv('ICAL_CALENDARS_JSON');
+        try {
+            foreach (['[]', '{}', '{"pract-1":null}', '{"pract-1":""}'] as $configuration) {
+                putenv('ICAL_CALENDARS_JSON='.$configuration);
+                self::assertFalse($this->checker->hasConflict('pract-1', $this->slot()));
+            }
+        } finally {
+            putenv($previous === false ? 'ICAL_CALENDARS_JSON' : 'ICAL_CALENDARS_JSON='.$previous);
+        }
+    }
+
+    public function testLocalFileUrlRemainsAccepted(): void
+    {
+        $path = tempnam(sys_get_temp_dir(), 'ical');
+        $previous = getenv('ICAL_CALENDARS_JSON');
+        try {
+            file_put_contents($path, $this->calendar("DTSTART:20261125T090000Z\r\nDTEND:20261125T093000Z"));
+            putenv('ICAL_CALENDARS_JSON='.json_encode(['pract-1'=>'file:///'.$path], JSON_THROW_ON_ERROR));
+            self::assertTrue($this->checker->hasConflict('pract-1', $this->slot()));
+        } finally {
+            putenv($previous === false ? 'ICAL_CALENDARS_JSON' : 'ICAL_CALENDARS_JSON='.$previous);
+            unlink($path);
+        }
+    }
+
     private function slot(): TimeSlot
     {
         return new TimeSlot(

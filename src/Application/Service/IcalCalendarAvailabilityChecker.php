@@ -5,7 +5,6 @@ namespace App\Application\Service;
 
 use App\Domain\Model\TimeSlot;
 use RuntimeException;
-use stdClass;
 
 final class IcalCalendarAvailabilityChecker
 {
@@ -15,18 +14,18 @@ final class IcalCalendarAvailabilityChecker
         if ($config === false || trim($config) === '') {
             return false;
         }
-        $sources = json_decode($config);
-        if (!$sources instanceof stdClass) {
+        $sources = json_decode($config, true);
+        if (!is_array($sources)) {
             throw new RuntimeException('Configuration iCal invalide.');
         }
-        if (!property_exists($sources, $practitionerId)) {
+        if (!array_key_exists($practitionerId, $sources) || $sources[$practitionerId] === null || $sources[$practitionerId] === '') {
             return false;
         }
-        $source = $sources->{$practitionerId};
+        $source = $sources[$practitionerId];
         if (!is_string($source) || trim($source) === '') {
             throw new RuntimeException('Source iCal manquante.');
         }
-        if (str_contains($source, '://') && !str_starts_with($source, 'https://')) {
+        if (str_contains($source, '://') && !str_starts_with($source, 'https://') && !str_starts_with($source, 'file://')) {
             throw new RuntimeException('Source iCal non autorisée.');
         }
         $ctx = stream_context_create(['http'=>['timeout'=>5,'follow_location'=>0]]);

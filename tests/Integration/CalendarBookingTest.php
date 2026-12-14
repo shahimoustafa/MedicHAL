@@ -35,7 +35,11 @@ final class CalendarBookingTest extends TestCase
             'fin exactement au début'=>[$event("DTSTART:20990105T093000\nDTEND:20990105T100000"),201],
             'journée entière'=>[$event('DTSTART;VALUE=DATE:20990105'),409],
             'date impossible'=>[$event("DTSTART:20990230T093000\nDTEND:20990230T103000"),500],
-            'répétition non interprétable'=>[$event("DTSTART:20990101T100000\nRRULE:FREQ=DAILY"),500],
+            'repetition quotidienne en conflit'=>[$event("DTSTART:20990101T100000\nDTEND:20990101T103000\nRRULE:FREQ=DAILY"),409],
+            'repetition terminee avant reservation'=>[$event("DTSTART:20990101T100000\nDTEND:20990101T103000\nRRULE:FREQ=DAILY;COUNT=2"),201],
+            'repetition sans chevauchement'=>[$event("DTSTART:20990101T110000\nDTEND:20990101T113000\nRRULE:FREQ=DAILY"),201],
+            'repetition hebdomadaire en conflit'=>[$event("DTSTART:20981229T100000\nDTEND:20981229T103000\nRRULE:FREQ=WEEKLY;BYDAY=MO"),409],
+            'regle non prise en charge'=>[$event("DTSTART:20990101T100000\nDTEND:20990101T103000\nRRULE:FREQ=YEARLY"),500],
             'fichier absent'=>[null,500],
         ];
     }

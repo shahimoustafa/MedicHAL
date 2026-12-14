@@ -38,7 +38,7 @@ final class IcalEventReader
                     throw new RuntimeException('Composant iCal mal fermé.');
                 }
                 if ($value === 'VEVENT' && $stack === []) {
-                    $busy = $this->eventOverlaps($event, $slot) || $busy;
+                    $busy = $busy || $this->eventOverlaps($event, $slot);
                     $event = [];
                 }
                 continue;
@@ -58,7 +58,7 @@ final class IcalEventReader
         if (($event['STATUS'][0] ?? '') === 'CANCELLED' || ($event['TRANSP'][0] ?? '') === 'TRANSPARENT') {
             return false;
         }
-        foreach (['RRULE','RDATE','EXRULE','RECURRENCE-ID','DURATION'] as $unsupported) {
+        foreach (['RDATE','EXRULE','RECURRENCE-ID','DURATION'] as $unsupported) {
             if (isset($event[$unsupported])) {
                 throw new RuntimeException('Propriété iCal non prise en charge : '.$unsupported);
             }
@@ -78,7 +78,81 @@ final class IcalEventReader
         } else {
             return false; // Événement ponctuel, sans durée.
         }
-        return $start < $slot->endTime && $end > $slot->startTime;
+        if (!isset($event['RRULE'])) {
+            return $start < $slot->endTime && $end > $slot->startTime;
+        }
+        return $this->recurrenceOverlaps($event['RRULE'][0], $start, $end, $slot);
+    }
+
+    private function recurrenceOverlaps(string $rule, DateTimeImmutable $start, DateTimeImmutable $end, TimeSlot $slot): bool
+    {
+        $options = [];
+        foreach (explode(';', strtoupper($rule)) as $part) {
+            if (!str_contains($part, '=')) {
+                throw new RuntimeException('Regle de repetition iCal invalide.');
+            }
+            [$key, $value] = explode('=', $part, 2);
+            if (isset($options[$key]) || $value === '') {
+                throw new RuntimeException('Regle de repetition iCal invalide.');
+            }
+            $options[$key] = $value;
+        }
+        $frequency = $options['FREQ'] ?? '';
+        if (!in_array($frequency, ['DAILY', 'WEEKLY'], true)
+            || array_diff(array_keys($options), ['FREQ', 'INTERVAL', 'COUNT', 'UNTIL', 'BYDAY']) !== []
+            || (isset($options['BYDAY']) && $frequency !== 'WEEKLY')) {
+            throw new RuntimeException('Regle de repetition iCal non prise en charge.');
+        }
+        $interval = $this->positiveNumber($options['INTERVAL'] ?? '1');
+        $count = isset($options['COUNT']) ? $this->positiveNumber($options['COUNT']) : null;
+        $until = isset($options['UNTIL']) ? $this->date([$options['UNTIL'], []], $start->getTimezone()) : null;
+        $weekdays = null;
+        if (isset($options['BYDAY'])) {
+            $weekdays = explode(',', $options['BYDAY']);
+            if (array_diff($weekdays, ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU']) !== []) {
+                throw new RuntimeException('Jours de repetition iCal invalides.');
+            }
+        }
+
+        $duration = $start->diff($end);
+        $day = $start;
+        $seen = 0;
+        // A bounded scan prevents an untrusted feed from monopolizing a booking request.
+        for ($examined = 0; $day < $slot->endTime && $examined < 100000; ++$examined, $day = $day->modify('+1 day')) {
+            $days = (int) $start->setTime(12, 0)->diff($day->setTime(12, 0))->days;
+            if ($frequency === 'DAILY' && $days % $interval !== 0) {
+                continue;
+            }
+            if ($frequency === 'WEEKLY') {
+                $weeks = intdiv($days + (int) $start->format('N') - 1, 7);
+                if ($weeks % $interval !== 0
+                    || !in_array(['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'][(int) $day->format('N') - 1],
+                        $weekdays ?? [['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'][(int) $start->format('N') - 1]], true)) {
+                    continue;
+                }
+            }
+            if ($until !== null && $day > $until) {
+                return false;
+            }
+            if ($count !== null && ++$seen > $count) {
+                return false;
+            }
+            if ($day < $slot->endTime && $day->add($duration) > $slot->startTime) {
+                return true;
+            }
+        }
+        if ($examined === 100000 && $day < $slot->endTime) {
+            throw new RuntimeException('Repetition iCal trop longue.');
+        }
+        return false;
+    }
+
+    private function positiveNumber(string $value): int
+    {
+        if (!preg_match('/^[1-9][0-9]{0,8}$/', $value)) {
+            throw new RuntimeException('Nombre de repetitions iCal invalide.');
+        }
+        return (int) $value;
     }
 
     private function date(array $property, DateTimeZone $zone): DateTimeImmutable

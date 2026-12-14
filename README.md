@@ -1,6 +1,6 @@
 # 🩺 Santé Connect — API de prise de rendez-vous médicaux
 
-![PHP 8.4+](https://img.shields.io/badge/PHP-8.4%2B-777BB4) ![PHPUnit 13](https://img.shields.io/badge/PHPUnit-13-blue) ![23 tests](https://img.shields.io/badge/Tests-23%20valid%C3%A9s-brightgreen) ![OpenAPI 3.0.3](https://img.shields.io/badge/OpenAPI-3.0.3-orange)
+![PHP 8.4+](https://img.shields.io/badge/PHP-8.4%2B-777BB4) ![PHPUnit 13](https://img.shields.io/badge/PHPUnit-13-blue) ![31 tests](https://img.shields.io/badge/Tests-31%20valid%C3%A9s-brightgreen) ![OpenAPI 3.0.3](https://img.shields.io/badge/OpenAPI-3.0.3-orange)
 
 **Santé Connect (MedicHAL)** permet à une clinique de publier les horaires de ses praticiens et de gérer les rendez-vous de ses patients. Cette reprise, réalisée dans le cadre du module *Initiation au code legacy* de l’ESGI, ajoute le contrôle des agendas iCal et retire le module documentaire.
 
@@ -81,7 +81,6 @@ Le domaine porte les règles de disponibilité. Les services applicatifs orchest
 │       ├── Http/                  # Request, Response, Router, Gestion des erreurs & CORS
 │       └── Persistence/           # Implémentations des Repositories (JSON)
 ├── tests/
-│   ├── Characterization/          # Parcours enregistrés et références JSON
 │   ├── Support/                   # Construction des scénarios de réservation
 │   ├── Unit/                      # Tests isolés du lecteur iCal
 │   ├── Integration/               # Tests d'intégration API de bout en bout
@@ -119,7 +118,7 @@ La variable d’environnement `ICAL_CALENDARS_JSON` associe chaque identifiant d
 $env:ICAL_CALENDARS_JSON = '{"pract-101":"C:/agendas/medecin.ics"}'
 ```
 
-La liste des créneaux reflète le planning interne. Le contrôle iCal intervient à la réservation et au report.
+La liste des créneaux exclut les conflits iCal ; le calendrier est aussi contrôlé à la réservation et au report.
 
 Un événement de 10 h à 10 h 30 bloque une consultation de 10 h 15 à 10 h 45. Un événement qui finit à 10 h laisse libre la consultation qui commence à 10 h. Le contrôle a lieu lors de la création et du report. Si un report est refusé, le rendez-vous garde son horaire initial.
 
@@ -128,8 +127,8 @@ Un événement de 10 h à 10 h 30 bloque une consultation de 10 h 15 à 10 h 45.
 | Aucun agenda associé au praticien | Les règles habituelles de disponibilité s’appliquent. |
 | Un événement occupe tout ou partie du créneau | La réservation ou le report est refusé avec le statut 409. |
 | Agenda inaccessible, date invalide ou fuseau inconnu | L’API renvoie 500 avant l’enregistrement. |
-| `RRULE` quotidienne ou hebdomadaire (`INTERVAL`, `COUNT`, `UNTIL`, `BYDAY`) | Les occurrences qui chevauchent la réservation bloquent celle-ci ; les autres la laissent libre. |
-| `RDATE`, `EXRULE`, `RECURRENCE-ID`, `DURATION` ou règle non gérée | Le lecteur refuse ce format et renvoie 500 avant enregistrement. |
+| `RRULE` quotidienne, hebdomadaire, mensuelle ou annuelle (règles simples) | Seules les occurrences qui chevauchent la réservation la bloquent. |
+| Les occurrences `RDATE`, les exceptions `RECURRENCE-ID` et les durées `DURATION` | Le lecteur compare leurs horaires au créneau demandé. |
 Le lecteur gère les dates UTC, les fuseaux `TZID` reconnus par PHP et les événements sur une journée entière.
 
 ---
@@ -140,17 +139,7 @@ Le lecteur gère les dates UTC, les fuseaux `TZID` reconnus par PHP et les évé
 php vendor/bin/phpunit
 ```
 
-La suite complète du second rendu comprend **23 tests et 77 assertions**. Les tests de parcours utilisent une base en mémoire. Ils peuvent être lancés sans démarrer le serveur ni charger les données de démonstration.
-
-### Tests de caractérisation
-
-Pour rejouer uniquement les comportements relevés sur l’application avant le nettoyage :
-
-```sh
-php vendor/bin/phpunit --filter GoldenMaster
-```
-
-Les résultats de référence sont conservés dans deux fichiers JSON. [booking.json](tests/Characterization/booking.json) décrit les créneaux disponibles avant et après réservation, le refus d’un doublon, le report et la libération du créneau après annulation. [clinical-records.json](tests/Characterization/clinical-records.json) décrit la relecture d’un rendez-vous terminé et la suppression d’un dossier sans effet sur un autre patient ou praticien.
+La suite principale couvre la réservation, le contrôle iCal et le retrait documentaire. Les tests de caractérisation et leurs résultats de référence sont conservés sur la branche `golden-master`. Les tests utilisent une base en mémoire.
 
 ### Retrait documentaire et tests iCal
 

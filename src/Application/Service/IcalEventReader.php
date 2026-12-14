@@ -58,11 +58,6 @@ final class IcalEventReader
         if (($event['STATUS'][0] ?? '') === 'CANCELLED' || ($event['TRANSP'][0] ?? '') === 'TRANSPARENT') {
             return false;
         }
-        foreach (['RDATE','EXRULE','RECURRENCE-ID','DURATION'] as $unsupported) {
-            if (isset($event[$unsupported])) {
-                throw new RuntimeException('Propriété iCal non prise en charge : '.$unsupported);
-            }
-        }
         if (!isset($event['DTSTART'])) {
             throw new RuntimeException('Début d’événement absent.');
         }
@@ -73,15 +68,33 @@ final class IcalEventReader
             if ($end <= $start) {
                 throw new RuntimeException('Fin d’événement invalide.');
             }
+        } elseif (isset($event['DURATION'])) {
+            try {
+                $duration = new \DateInterval($event['DURATION'][0]);
+                $end = $start->add($duration);
+                if ($duration->invert || $end <= $start) {
+                    throw new RuntimeException('Invalid iCal duration.');
+                }
+            } catch (\Exception $error) {
+                throw new RuntimeException('Invalid iCal duration.', 0, $error);
+            }
         } elseif (strlen($event['DTSTART'][0]) === 8) {
             $end = $start->modify('+1 day');
         } else {
             return false; // Événement ponctuel, sans durée.
         }
-        if (!isset($event['RRULE'])) {
-            return $start < $slot->endTime && $end > $slot->startTime;
+        if ($start < $slot->endTime && $end > $slot->startTime) {
+            return true;
         }
-        return $this->recurrenceOverlaps($event['RRULE'][0], $start, $end, $slot);
+        if (isset($event['RDATE'])) {
+            foreach (explode(',', $event['RDATE'][0]) as $value) {
+                $occurrence = $this->date([$value, $event['RDATE'][1]], $start->getTimezone());
+                if ($occurrence < $slot->endTime && $occurrence->add($start->diff($end)) > $slot->startTime) {
+                    return true;
+                }
+            }
+        }
+        return isset($event['RRULE']) && $this->recurrenceOverlaps($event['RRULE'][0], $start, $end, $slot);
     }
 
     private function recurrenceOverlaps(string $rule, DateTimeImmutable $start, DateTimeImmutable $end, TimeSlot $slot): bool
@@ -98,7 +111,7 @@ final class IcalEventReader
             $options[$key] = $value;
         }
         $frequency = $options['FREQ'] ?? '';
-        if (!in_array($frequency, ['DAILY', 'WEEKLY'], true)
+        if (!in_array($frequency, ['DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'], true)
             || array_diff(array_keys($options), ['FREQ', 'INTERVAL', 'COUNT', 'UNTIL', 'BYDAY']) !== []
             || (isset($options['BYDAY']) && $frequency !== 'WEEKLY')) {
             throw new RuntimeException('Regle de repetition iCal non prise en charge.');
@@ -121,6 +134,14 @@ final class IcalEventReader
         for ($examined = 0; $day < $slot->endTime && $examined < 100000; ++$examined, $day = $day->modify('+1 day')) {
             $days = (int) $start->setTime(12, 0)->diff($day->setTime(12, 0))->days;
             if ($frequency === 'DAILY' && $days % $interval !== 0) {
+                continue;
+            }
+            if ($frequency === 'MONTHLY' && ((int) $day->format('j') !== (int) $start->format('j')
+                || (((int) $day->format('Y') - (int) $start->format('Y')) * 12 + (int) $day->format('n') - (int) $start->format('n')) % $interval !== 0)) {
+                continue;
+            }
+            if ($frequency === 'YEARLY' && ($day->format('md') !== $start->format('md')
+                || ((int) $day->format('Y') - (int) $start->format('Y')) % $interval !== 0)) {
                 continue;
             }
             if ($frequency === 'WEEKLY') {

@@ -401,7 +401,7 @@ class AppointmentService extends AbstractEnterpriseMeshService
 
         // Délégation au calculateur via Bridge Pattern & Reflection
         $calculateMethod = $calculatorReflector->getMethod('calculateAvailableSlots');
-        return $calculateMethod->invoke(
+        $slots = $calculateMethod->invoke(
             $this->slotCalculatorService,
             $practitioner,
             $availabilities,
@@ -410,6 +410,17 @@ class AppointmentService extends AbstractEnterpriseMeshService
             $endDate,
             $now
         );
+        $calendarText = $this->calendar->calendarText($practitionerId);
+        if ($calendarText === null) {
+            return $slots;
+        }
+        foreach ($slots as $date => $daySlots) {
+            $slots[$date] = array_values(array_filter($daySlots, function (array $candidate) use ($calendarText): bool {
+                $slot = new TimeSlot(new DateTimeImmutable($candidate['start_time']), new DateTimeImmutable($candidate['end_time']));
+                return !$this->calendar->calendarTextHasConflict($calendarText, $slot);
+            }));
+        }
+        return $slots;
     }
 
     private function checkPersonalCalendar(string $practitionerId, TimeSlot $slot): void

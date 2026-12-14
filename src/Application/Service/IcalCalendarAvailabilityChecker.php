@@ -10,16 +10,22 @@ final class IcalCalendarAvailabilityChecker
 {
     public function hasConflict(string $practitionerId, TimeSlot $slot): bool
     {
+        $contents = $this->calendarText($practitionerId);
+        return $contents !== null && $this->calendarTextHasConflict($contents, $slot);
+    }
+
+    public function calendarText(string $practitionerId): ?string
+    {
         $config = getenv('ICAL_CALENDARS_JSON');
         if ($config === false || trim($config) === '') {
-            return false;
+            return null;
         }
         $sources = json_decode($config, true);
         if (!is_array($sources)) {
             throw new RuntimeException('Configuration iCal invalide.');
         }
         if (!array_key_exists($practitionerId, $sources) || $sources[$practitionerId] === null || $sources[$practitionerId] === '') {
-            return false;
+            return null;
         }
         $source = $sources[$practitionerId];
         if (!is_string($source) || trim($source) === '') {
@@ -33,7 +39,7 @@ final class IcalCalendarAvailabilityChecker
         if ($contents === false || strlen($contents) > 2097152) {
             throw new RuntimeException('Calendrier iCal indisponible.');
         }
-        return $this->calendarTextHasConflict($contents, $slot);
+        return $contents;
     }
 
     public function calendarTextHasConflict(string $contents, TimeSlot $slot): bool
